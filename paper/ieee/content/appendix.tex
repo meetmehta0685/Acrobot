@@ -1,0 +1,52 @@
+% Shared by acrobot_ieee.tex (paper) and acrobot_report.tex (report).
+\section{Hyperparameter Settings}
+\label{app:hyper}
+
+\begin{table}[!t]
+\centering
+\footnotesize
+\caption{Complete hyperparameter settings. Values marked $\star$ were selected by the equal-budget random search
+(6 trials per method, 3 tuning seeds each); the rest are fixed defaults.}
+\label{tab:hyper}
+\begin{tabular}{llc}
+\toprule
+Parameter & Value & Tuned \\
+\midrule
+\multicolumn{3}{l}{\emph{Tabular Q-learning}} \\
+\quad alpha & 0.1 & $\star$ \\
+\quad gamma & 0.995 & $\star$ \\
+\quad bins & (8, 8, 8, 8, 10, 10) & $\star$ \\
+\quad eps\_decay\_steps & 75000 & $\star$ \\
+\quad eps\_start / eps\_end & 1.0 / 0.05 & \\
+\addlinespace
+\multicolumn{3}{l}{\emph{DQN}} \\
+\quad lr & 0.0003 & $\star$ \\
+\quad batch\_size & 32 & $\star$ \\
+\quad target\_sync\_frequency & 1000 & $\star$ \\
+\quad eps\_decay\_steps & 50000 & $\star$ \\
+\quad eps\_start / eps\_end & 1.0 / 0.05 & \\
+\quad gamma & 0.99 & \\
+\quad hidden & (128, 128) & \\
+\quad buffer\_size & 100000 & \\
+\quad learning\_starts & 1000 & \\
+\quad train\_frequency & 4 & \\
+\quad grad\_clip & 10.0 & \\
+\quad use\_target\_network & True & \\
+\addlinespace
+\multicolumn{3}{l}{\emph{PPO}} \\
+\quad lr & 0.001 & $\star$ \\
+\quad clip\_ratio & 0.3 & $\star$ \\
+\quad rollout\_steps & 1024 & $\star$ \\
+\quad entropy\_coefficient & 0.0 & $\star$ \\
+\quad gamma & 0.99 & \\
+\quad gae\_lambda & 0.95 & \\
+\quad value\_coefficient & 0.5 & \\
+\quad optimization\_epochs & 10 & \\
+\quad minibatch\_size & 64 & \\
+\quad hidden (actor, critic) & (64, 64) & \\
+\quad grad\_clip & 0.5 & \\
+\quad use\_clipping & True & \\
+\bottomrule
+\end{tabular}
+\end{table}
+

@@ -1,0 +1,18 @@
+% Shared by acrobot_ieee.tex (paper) and acrobot_report.tex (report).
+We compare tabular Q-learning, a deep Q-network (DQN), and Proximal Policy
+Optimization (PPO) on Acrobot-v1 under a controlled protocol: one shared training
+loop, an identical budget of 100k environment steps, a held-out evaluation set fixed
+across all methods, an equal hyperparameter search budget per method on seeds
+disjoint from those reported, and five evaluation seeds per method aggregated by
+interquartile mean with bootstrap intervals. Unlike easier benchmarks where every
+method succeeds, the outcomes here separate sharply. PPO reaches the registered
+reward threshold of $-100$ first (median 15k steps) and ends every seed above it
+(final return $-81.7$, 95\% CI $[-87.5,-74.4]$) using 15.6k gradient updates.
+DQN reaches the threshold on four of five seeds at some checkpoint (median 65k
+steps) but keeps only one of those policies; its final return is $-434.7$
+$[-500.0,-192.2]$. Tabular Q-learning is the cheapest in wall-clock time (6.6\,s
+against 18.8\,s and 30.5\,s) but never reaches the threshold; it visits fewer than
+1\% of the 409,600 cells of its table. Ablations at a 50k-step budget locate the
+deep methods' stability in specific components: without a target network no DQN
+seed improves beyond a best-checkpoint IQM of $-310.7$, and without ratio clipping
+two of three PPO seeds never solve the task. We report all 111 runs.

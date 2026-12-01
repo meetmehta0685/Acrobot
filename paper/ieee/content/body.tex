@@ -1,0 +1,421 @@
+% Shared by acrobot_ieee.tex (paper) and acrobot_report.tex (report).
+\section{Introduction}
+
+Acrobot~\cite{sutton1996,gymnasium} is a two-link pendulum with a single motor at
+the elbow. The agent cannot lift the arm directly; it must pump energy into the
+system by swinging and then time a final swing so that the free end rises above a
+target line. The task is small enough to train on a laptop, yet its reward carries
+almost no information---every step costs $-1$ until the goal---so it separates
+methods that a densely rewarded task like CartPole does not.
+
+\Thisdoc{} compares three methods that sit at three levels of approximation:
+\begin{itemize}
+  \item Tabular Q-learning~\cite{watkins1992}, which represents the action-value
+  function exactly over a discretised state space;
+  \item DQN~\cite{mnih2015}, which replaces the table with a neural network and adds
+  the replay buffer and target network that make that replacement stable;
+  \item PPO~\cite{schulman2017}, which learns a stochastic policy directly with an
+  actor-critic network and bounds each update with a clipped objective.
+\end{itemize}
+
+The comparison is reported along four axes: sample cost (environment steps to reach
+the threshold), final performance and its spread across seeds, compute (gradient
+updates and wall-clock time), and sensitivity to the hyperparameter that carries each
+method's characteristic failure mode.
+
+Two design commitments make the resulting numbers comparable. First, every method runs
+under a single shared training loop with an identical budget of 100k environment steps
+and an identical evaluation procedure, so no method gains an advantage from the harness.
+Second, hyperparameters are selected by a random search with an equal trial budget per
+method, on seeds disjoint from those used for the reported results.
+
+The contributions are:
+\begin{enumerate}
+  \item A controlled comparison of the three methods on Acrobot-v1 over five seeds
+  each, under a shared budget and a fixed held-out evaluation set.
+  \item A trade-off table quantifying sample cost, final return, reliability and compute
+  together.
+  \item A sensitivity study for each method and ablations of the two components that
+  distinguish the deep methods from their textbook forms.
+  \item A complete from-scratch implementation in NumPy and PyTorch, without any
+  reinforcement-learning library, that reproduces exactly from a seed, together with the full result set.
+\end{enumerate}
+
+\section{Background}
+
+\subsection{Problem setting}
+
+Reinforcement-learning problems are modelled as a Markov decision process
+$(\mathcal{S},\mathcal{A},P,r,\gamma)$, where $P(s'\mid s,a)$ is the transition
+distribution, $r(s,a)$ the reward and $\gamma\in[0,1)$ a discount factor. The agent seeks a
+policy $\pi(a\mid s)$ maximising the expected discounted return
+$\mathbb{E}[\sum_t \gamma^t r_t]$~\cite{sutton2018}.
+
+Acrobot-v1 has a six-dimensional continuous observation---$\cos\theta_1$, $\sin\theta_1$,
+$\cos\theta_2$, $\sin\theta_2$ and the two angular velocities $\dot\theta_1\in[-4\pi,4\pi]$,
+$\dot\theta_2\in[-9\pi,9\pi]$---and three actions applying torque $-1$, $0$ or $+1$ to the
+elbow. Every step yields reward $-1$ until the free end's height
+$h=-\cos\theta_1-\cos(\theta_1+\theta_2)$ exceeds 1, which terminates the episode with
+reward 0. Episodes are truncated at 500 steps. The return is therefore approximately minus
+the episode length, $-500$ means failure, and the environment's registered reward threshold
+is $-100$; we call a policy \emph{solved} when its mean evaluation return reaches it.
+
+\subsection{Tabular Q-learning}
+
+Q-learning~\cite{watkins1992} estimates the optimal action-value function by the
+off-policy update
+\begin{multline}
+Q(s_t,a_t) \leftarrow Q(s_t,a_t) \\
++ \alpha\Big[r_t + \gamma(1-d_t)\max_{a'}Q(s_{t+1},a') - Q(s_t,a_t)\Big],
+\label{eq:q}
+\end{multline}
+where $d_t$ marks a genuine termination. It converges to $Q^*$ when every state--action
+pair is visited infinitely often and $Q$ is represented exactly. That last requirement is the
+difficulty here: Acrobot's state is continuous, so each of the six dimensions is split into
+equal-width bins. The selected grid of $8\times8\times8\times8\times10\times10$ bins has
+409,600 cells, or 1,228,800 table entries across the three actions. The agent therefore
+solves a discretised approximation of Acrobot, and the gap between the two is a cost the
+other methods do not pay.
+
+\subsection{Deep Q-networks}
+
+DQN~\cite{mnih2015} replaces the table with a parameterised function $Q_\theta(s,a)$ and
+minimises the temporal-difference error against a bootstrap target. Two devices stabilise
+what is otherwise a moving-target regression:
+\begin{itemize}
+  \item a replay buffer of past transitions, sampled uniformly to break the temporal
+  correlation between consecutive steps;
+  \item a target network $Q_{\theta^-}$, a periodically copied version of the online network,
+  which stops the regression target from moving with every gradient step.
+\end{itemize}
+The loss on a sampled transition is
+\begin{equation}
+\mathcal{L}(\theta)=\ell_\delta\Big(Q_\theta(s,a)-\big[r+\gamma(1-d)\max_{a'}Q_{\theta^-}(s',a')\big]\Big),
+\label{eq:dqn}
+\end{equation}
+where $\ell_\delta$ is the Huber loss. Section~\ref{sec:extended} ablates the target network.
+
+\subsection{Proximal Policy Optimization}
+
+PPO~\cite{schulman2017} optimises a parameterised policy $\pi_\theta$ from on-policy rollouts.
+Advantages are computed with Generalized Advantage Estimation~\cite{schulman2016},
+\begin{gather}
+\delta_t=r_t+\gamma(1-d_t)V_\phi(s_{t+1})-V_\phi(s_t),\\
+\hat A_t=\delta_t+\gamma\lambda(1-e_t)\hat A_{t+1},
+\end{gather}
+where $e_t$ marks any episode end (termination or truncation), so that advantages never
+cross an episode reset while truncations still bootstrap from $V_\phi$. With the probability
+ratio $\rho_t(\theta)=\pi_\theta(a_t\mid s_t)/\pi_{\theta_\text{old}}(a_t\mid s_t)$, the
+policy maximises the clipped surrogate
+\begin{equation}
+L^{\text{clip}}=\mathbb{E}\big[\min\big(\rho_t\hat A_t,\ \operatorname{clip}(\rho_t,1-\epsilon,1+\epsilon)\hat A_t\big)\big],
+\label{eq:ppo}
+\end{equation}
+together with a squared-error value loss weighted by 0.5. The clip removes the incentive to
+move the policy far from the one that collected the data, so a single noisy batch cannot
+destroy a good policy. Section~\ref{sec:extended} ablates it.
+
+\section{Experimental Design}
+
+The design follows the reproducibility recommendations of Henderson et
+al.~\cite{henderson2018} and the statistical recommendations of Agarwal et
+al.~\cite{agarwal2021}.
+
+\subsection{Shared budget and a single training loop}
+
+All three agents run under one training loop, differing only in what they do with a
+transition: Q-learning updates every step, DQN takes one minibatch step every four steps
+after 1,000 warm-up steps, and PPO updates after each rollout. Each run receives exactly
+100k environment steps, and learning curves are plotted against environment steps rather
+than episodes, because episode lengths range from about 60 to 500 steps and an episode budget
+would silently grant the better method fewer samples.
+
+The loop bootstraps through a time-limit truncation but not through a genuine termination,
+as in \eqref{eq:q}--\eqref{eq:ppo}. Treating the 500-step truncation as terminal would teach
+the value-based methods that a state reached at step 500 has no future cost.
+
+\subsection{Evaluation protocol}
+
+Training return is a poor measure of policy quality, because it includes the cost of
+exploration. Every 5k steps, training is paused and the agent is evaluated for 10 episodes
+with exploration disabled: greedy action selection for the two value-based methods and the
+most probable action for PPO. The evaluation episodes use a fixed set of reset seeds, identical
+for every method, seed and evaluation point and never used for training, so a difference between
+two curves reflects the policies rather than the states they happened to be tested on.
+
+\subsection{Equal-budget hyperparameter search}
+
+Each method receives six random-search trials drawn from a discrete grid over four of its
+hyperparameters, each trained for 25k steps on three tuning seeds (100--102) and scored by mean
+final evaluation return, with area under the evaluation curve breaking ties. The winning
+configuration is frozen and run on five fresh seeds (0--4). Tuning and evaluation seeds are
+disjoint. The selected values appear in Appendix~\ref{app:hyper}.
+
+\subsection{Statistics}
+
+Results across seeds are skewed and often bimodal: a run either solves the task or collapses.
+Following Agarwal et al.~\cite{agarwal2021}, the point estimate is the interquartile mean (IQM),
+the mean of the middle 50\% of seeds with fractional weights at the quartile boundaries, and
+uncertainty is a 95\% percentile bootstrap interval with 10,000 resamples over seeds. Per-seed
+final performance is also plotted directly, so that bimodality stays visible.
+
+\section{Implementation}
+
+The implementation is a single Python package written from scratch in NumPy and PyTorch; no
+reinforcement-learning library is used. Each agent is wrapped in an adapter exposing the same
+operations---select an action, observe a transition, finish, save---so the training loop, the
+evaluation procedure and the logging are written once and shared.
+
+DQN uses a two-layer multilayer perceptron with 128 ReLU units per layer (17,795 parameters),
+a 100k-transition replay buffer, Adam, gradient-norm clipping at 10, and a target network copied
+every 1,000 steps. PPO uses separate actor and critic networks with two 64-unit hidden layers
+(9,476 parameters in total), 10 optimisation epochs of 64-sample minibatches per rollout,
+advantage normalisation, and gradient-norm clipping at 0.5.
+
+One configuration object fully determines one run, and a hash of it names that run's output
+files. The run matrix is therefore resume-safe, and every curve in \thisdoc{} can be traced to
+the settings that produced it. Runs execute in a process pool with one PyTorch thread per worker
+on CPU; wall-clock times include held-out evaluation.
+
+Correctness is protected where an error would be silent rather than loud. Unit tests check the
+Bellman targets against hand-computed values, the terminal masking in \eqref{eq:q} and
+\eqref{eq:dqn}, the GAE masks for termination and episode boundaries, the discretiser's boundary
+and clipping behaviour, the replay buffer under overwrite, the IQM and bootstrap statistics, and
+that a run reproduces exactly from a fixed seed. Every figure and table is generated from the raw
+result files.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\figwidth]{learning_curves.pdf}
+  \caption{Evaluation return against environment steps. Lines are the interquartile mean over
+  5 seeds; shaded bands are 95\% bootstrap intervals. The dashed line marks the solved threshold
+  of $-100$.}
+  \label{fig:learning}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\figwidth]{seed_finals.pdf}
+  \caption{Final evaluation return of every individual seed. Horizontal bars mark the
+  interquartile mean. DQN's single good final policy (seed 4) is invisible in the aggregate.}
+  \label{fig:seeds}
+\end{figure}
+
+\begin{table*}[t]
+\centering
+\caption{Trade-off summary over 5 seeds per method under an identical budget of 100k environment
+steps. Steps-to-solve is the median over the seeds that reached the threshold of $-100$ at any
+evaluation point. Final return is the interquartile mean with a 95\% bootstrap interval; success is
+the IQM of the fraction of evaluation episodes that terminated. ``Never solved'' is the fraction of
+seeds that never reached the threshold.}
+\label{tab:main}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccccc}
+\toprule
+Method & Steps to & Final return & Final & Wall clock & Gradient & Never \\
+       & solve    & (IQM [95\% CI]) & success & (s) & updates & solved \\
+\midrule
+\gen{table_main.tex}
+\end{tabular}
+\end{table*}
+
+\section{Results}
+
+Fig.~\ref{fig:learning} shows the learning curves and Table~\ref{tab:main} summarises the
+comparison. The headline observation is that, on Acrobot, the methods do not merely trade
+one cost for another: PPO leads on every performance axis, while tabular Q-learning leads only
+on wall-clock time.
+
+\subsection{Sample efficiency}
+
+PPO reaches the solved threshold first, at a median of 15k environment steps, and all five seeds
+reach it. DQN reaches it on four of five seeds at a median of 65k steps. The tabular agent never
+reaches it on any seed: its best single evaluation point per seed ranges from $-306.2$ to $-390.0$.
+Every tabular seed does terminate some individual evaluation episodes, so the agent is not
+incapable of swinging up; it cannot do so consistently enough for the mean to cross the threshold.
+
+\subsection{Final performance and reliability}
+
+At the end of the budget, PPO attains an interquartile mean of $-81.7$ (95\% CI $[-87.5,-74.4]$),
+with every seed between $-89.5$ and $-71.8$ and a 100\% success rate. DQN attains $-434.7$
+$[-500.0,-192.2]$ and Q-learning $-480.5$ $[-496.5,-430.6]$.
+
+Fig.~\ref{fig:seeds} shows why DQN's aggregate alone would be misleading. Its five final returns
+are $-424.4$, $-383.1$, $-500.0$, $-500.0$ and $-110.4$, yet four of those seeds had at some point
+reached a mean evaluation return between $-80.0$ and $-95.5$. Seed 2 reached $-80.0$ at 70k steps
+---as good as PPO---and ended at $-500.0$. DQN does find good policies on this task; it does not
+keep them. This is the familiar instability of bootstrapped off-policy learning with function
+approximation~\cite{sutton2018}: performance is not monotonic, and a solved policy can be unlearned.
+
+The tabular agent fails for a different reason. Each of the five learned tables has non-zero
+entries in fewer than 1\% of its 409,600 cells. Every other cell still holds its initial zeros, and
+the greedy rule falls back to the first action wherever the arm reaches one. A cell is learned
+independently of its neighbours, so 100k steps of experience cannot fill a table of this size.
+
+\subsection{Computational cost}
+
+The compute ordering differs from the performance ordering. Measured in wall-clock time the tabular
+agent is cheapest at 6.6\,s, against 18.8\,s for DQN and 30.5\,s for PPO, because a table update is a
+single array write with no gradient and no framework overhead, even though it performs the most
+updates of any method---one per step. Measured in gradient updates, PPO is cheaper than DQN: 15.6k
+minibatch steps against 24.8k. PPO is the most expensive per environment step because it evaluates
+the actor and the critic on every step and reuses each rollout for 10 epochs, but it buys the
+highest return with the fewest samples.
+
+\section{Extended Analysis}
+\label{sec:extended}
+
+This section reports a sensitivity sweep for each method over the hyperparameter that carries its
+characteristic failure mode, and an ablation of the stabilising component in each deep method. To fit
+the compute budget, sweeps and ablations use 3 seeds (0--2) and 50k steps; the ``full method''
+reference for each ablation is the matching sweep arm at the selected value, trained under exactly the
+same conditions.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{sweeps.pdf}
+  \caption{Sensitivity sweeps. Each panel varies one hyperparameter of one method and holds the rest at
+  their selected values. Lines are interquartile means over 3 seeds at a 50k-step budget.}
+  \label{fig:sweeps}
+\end{figure*}
+
+\subsection{Sensitivity}
+
+Fig.~\ref{fig:sweeps} shows that the three methods are fragile along entirely different axes, and to
+very different degrees.
+
+Tabular Q-learning is sensitive to discretisation, and in the direction opposite to intuition at this
+budget. The coarsest grid (9,216 cells) gives the best final IQM, $-331.7$, against $-442.2$ for the
+selected 409,600-cell grid and $-479.6$ for the finest (1,440,000 cells). A finer grid represents the
+dynamics more faithfully, but a fixed sample budget spread over more cells leaves most of them unvisited.
+The search did not find the coarse grid because its only tuning trial paired it with $\alpha=0.5$ and
+$\gamma=0.95$, so the effect of the bins could not be separated from the other settings; with six trials
+over four hyperparameters, the search sampled a configuration rather than the best available one.
+
+DQN is sensitive to target-network staleness. No interval ends the 50k budget solved on any seed,
+but the best intermediate checkpoints are better with short-to-moderate intervals (best-checkpoint IQM
+$-113.2$ at 500 steps and $-129.8$ at 100) than with long ones ($-181.3$ at 5,000), where the target is
+increasingly out of date.
+
+PPO is the least sensitive of the three. Across clip ratios from 0.05 to 0.3, every setting solves on
+all three seeds, final IQMs lie between $-91.9$ and $-80.9$, and the median steps to solve stay between
+15k and 20k.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\figwidth]{ablations.pdf}
+  \caption{Component ablations against the full method (3 seeds, 50k steps). Removing PPO's clipping makes
+  learning unreliable; removing DQN's target network prevents it from improving beyond an early plateau.}
+  \label{fig:ablations}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Component ablations. Each removal is a one-flag change from the selected configuration, run on
+the same 3 seeds for 50k steps. ``Best'' is the IQM over seeds of each seed's best evaluation point.}
+\label{tab:ablation}
+\setlength{\tabcolsep}{3pt}
+\resizebox{\tablewidth}{!}{%
+\begin{tabular}{lcccc}
+\toprule
+Arm & Final return & Best & Steps to & Never \\
+    & (IQM [95\% CI]) &  & solve & solved \\
+\midrule
+\gen{table_ablation.tex}
+\end{tabular}}
+\end{table}
+
+\subsection{Ablations}
+
+Fig.~\ref{fig:ablations} and Table~\ref{tab:ablation} isolate what each stabilising component contributes.
+
+Clipping is what makes PPO reliable. With it, all three seeds solve by a median of 15k steps and end
+at $-80.9$ $[-83.3,-80.1]$. Without it, only one seed solves; the other two end at $-500.0$, and the
+final IQM falls to $-437.3$ with an interval that spans almost the whole range of returns. The unclipped
+surrogate lets a single batch push the policy far from the one that collected its data, and on this task
+that is enough to destroy a working controller.
+
+The target network matters for DQN even though, at 50k steps, neither arm finishes solved. With the target
+network the seeds' best checkpoints reach an IQM of $-155.6$; without it, every seed ends at $-500.0$ and
+the best checkpoints reach only $-310.7$. Without a frozen target, the network's own prediction supplies the
+regression target, so improving the prediction moves the target and the two chase each other instead of
+converging.
+
+The asymmetry is informative. Both components address instability, but PPO's clip guards an objective that
+is otherwise well posed, so PPO without it still occasionally succeeds, whereas DQN's target network repairs
+a structural defect of the regression itself.
+
+\section{Discussion}
+
+\subsection{A clear winner, for reasons specific to the task}
+
+Across the axes measured, PPO leads on sample efficiency, final return, reliability and gradient updates,
+and it is the least sensitive to its characteristic hyperparameter. Tabular Q-learning is the cheapest in
+wall-clock time and is by a wide margin the least capable. DQN sits between them on every axis and is the
+least predictable: the same configuration produced both the best and worst final policies of any
+value-based run.
+
+\subsection{Why the value-based methods struggle}
+
+Acrobot's reward is $-1$ on every step until success, so it says nothing about progress until the goal is
+reached. A value-based method must propagate the single informative event---termination---backwards through
+hundreds of bootstrapped updates before its greedy policy improves, and its $\epsilon$-greedy exploration
+reaches the goal only by chance. A plausible explanation for PPO's advantage is that its estimates compare actions within the same rollout, so any
+action sequence that ends an episode a few steps sooner is reinforced immediately, and its stochastic policy
+explores in a way that is correlated over time. The result should be read as a statement about the interaction
+between these methods and this task, not as a ranking of the methods in general.
+
+\subsection{Discretisation is a modelling decision, not a preprocessing step}
+
+The tabular results make the clearest single point in this study. Q-learning is guaranteed to converge to the
+optimal action-value function under an exact representation~\cite{watkins1992}. Applying it to Acrobot
+requires abandoning that condition, and the bin count then decides which problem is being solved: a fine grid
+cannot be filled with 100k samples, and a coarse grid cannot represent the precise timing that swing-up
+requires. There is no setting that escapes both horns within this budget, which is precisely the argument for
+function approximation.
+
+\subsection{Practical reading}
+
+For a low-dimensional control problem with an uninformative per-step reward, the evidence here favours starting
+with a clipped policy-gradient method: it was the most reliable, the least sensitive to tuning, and the best on
+every performance measure. Reaching for a replay-based value method should follow evidence that the task demands
+it---expensive environment interaction that makes sample reuse worth its instability---rather than precede that
+evidence.
+
+\section{Threats to Validity}
+
+\emph{A single environment.} Every result comes from Acrobot-v1. A task with a dense, shaped reward could reverse
+the gap between PPO and the value-based methods, as CartPole-style tasks often do.
+
+\emph{Five seeds.} Five seeds are enough for an interquartile mean to expose a bimodal outcome but too few for
+well-powered significance testing between arms whose intervals overlap; no pairwise significance claim is made.
+Sweeps and ablations use only three seeds and a 50k budget.
+
+\emph{Search budget.} The search is equal across methods but small: six trials over four hyperparameters, each at
+25k steps, a quarter of the final budget. A larger search would most plausibly help DQN and the tabular agent,
+whose sweeps show better settings than the ones selected.
+
+\emph{Final-checkpoint reporting.} DQN's best intermediate policies are far better than its final ones. Reporting
+the best checkpoint would change its numbers substantially, but would require a predefined selection protocol to
+remain fair.
+
+\emph{Evaluation size and timing.} Each checkpoint uses 10 evaluation episodes rather than a conventional
+100-episode benchmark, and wall-clock times are machine-specific: all runs executed on the same CPU with one
+thread each, so the ordering is fair but the absolute values are not portable.
+
+\section{Conclusion}
+
+\Thisdoc{} compared tabular Q-learning, DQN and PPO on Acrobot-v1 under a shared budget of 100k environment steps,
+a fixed held-out evaluation protocol, an equal hyperparameter search budget per method, and five evaluation seeds
+per method, reporting interquartile means with bootstrap intervals over 111 runs in total.
+
+PPO reached the threshold soonest (median 15k steps), ended every seed above it ($-81.7$, CI
+$[-87.5,-74.4]$), and was robust to its clip ratio. DQN found good policies on four of five seeds but kept only
+one, ending at $-434.7$. Tabular Q-learning was the fastest to run but never solved the task, because its table
+cannot be filled within the budget. The ablations locate these outcomes in specific components: ratio clipping
+for PPO's reliability and the target network for DQN's ability to improve at all.
+
+The central limitation is the single environment. The natural next step is to repeat this protocol on tasks that
+change one condition at a time---a shaped reward to help the value-based methods, a higher-dimensional observation
+to stress the table---to test whether the ordering reported here is a property of the methods or of Acrobot.
+

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lesson 1 — Read the Acrobot RL Code</title>
+  <link rel="stylesheet" href="../assets/lesson.css">
+</head>
+<body>
+<main>
+  <p class="eyebrow">Lesson 1 · 8 minutes</p>
+  <h1>Read the Acrobot project as one learning loop</h1>
+  <p class="lede">By the end, you should be able to open the repository and explain where an observation becomes an action, where the learning update happens, and how the final comparison is made fair.</p>
+
+  <div class="callout"><strong>Start with the shared loop:</strong> observe <span aria-hidden="true">→</span> act <span aria-hidden="true">→</span> receive reward and next observation <span aria-hidden="true">→</span> update the learner. The three methods differ mainly in what they update.</div>
+
+  <h2>1. Learn the environment sentence</h2>
+  <p>Acrobot is a two-link pendulum with only the middle joint actuated. The controller cannot lift the end directly; it must build momentum with −1, 0, or +1 torque until the free end reaches the target height. Every unsuccessful step costs −1, so a return closer to zero means a faster swing-up. Gymnasium documents the exact interface and target condition in its <a href="https://gymnasium.farama.org/main/environments/classic_control/acrobot/">Acrobot reference</a>.</p>
+
+  <h2>2. Read the three central updates</h2>
+  <div class="grid">
+    <section class="card q">
+      <p class="tag">Table lookup</p>
+      <h3>Q-Learning asks: “How valuable is this action?”</h3>
+      <p><a href="../utils/discretizer.py">The discretizer</a> converts six continuous values into one six-dimensional index. <a href="../agents/q_learning.py">The agent</a> updates that cell toward reward plus the best next-cell value:</p>
+      <pre>target = reward + γ(1−terminated) max Q(next)
+Q[state, action] += α(target − Q[state, action])</pre>
+      <p>It is fast and easy to inspect, but nearby physical states can collapse into the same bin.</p>
+    </section>
+    <section class="card dqn">
+      <p class="tag">Neural value function</p>
+      <h3>DQN asks the same question with generalization</h3>
+      <p><a href="../agents/dqn.py">The MLP</a> maps the six numbers directly to three Q-values. <a href="../utils/replay_buffer.py">Replay</a> samples older transitions, and the target network supplies a slower-moving bootstrap:</p>
+      <pre>prediction = Q_online(s, a)
+target = r + γ(1−terminated) max Q_target(next)
+loss = smooth_l1(prediction, target)</pre>
+      <p>The target network and replay buffer are the two mechanisms worth pointing at in a demo.</p>
+    </section>
+    <section class="card ppo">
+      <p class="tag">Direct policy update</p>
+      <h3>PPO asks: “Should this action become more likely?”</h3>
+      <p><a href="../agents/ppo.py">The actor</a> produces a categorical action distribution; the <code>compute_gae</code> function estimates whether the action was better or worse than expected; the critic estimates state value.</p>
+      <pre>ratio = exp(new_log_prob − old_log_prob)
+policy_loss = −mean(min(ratio·A,
+  clip(ratio, 1−ε, 1+ε)·A))</pre>
+      <p>The clip limits how much one rollout can push the policy in one update.</p>
+    </section>
+  </div>
+
+  <h2>3. The subtle correctness rule</h2>
+  <p>In Gymnasium, <code>terminated</code> and <code>truncated</code> are different. A successful Acrobot terminal state has no future value, so the code sets the bootstrap term to zero. A 500-step time-limit truncation only ends the episode externally, so Q-Learning and DQN still bootstrap. PPO does both things separately: it masks the immediate bootstrap on true termination and stops GAE recursion at every reset.</p>
+  <p>Trace this in <a href="../experiments/runner.py">experiments/runner.py</a>, then confirm it with <a href="../tests/test_q_learning.py">test_q_learning.py</a> and <a href="../tests/test_ppo.py">test_ppo.py</a>.</p>
+
+  <h2>4. Present the evidence in this order</h2>
+  <ol>
+    <li>Show <a href="../results/study/demos/ppo_demo.gif">the PPO demonstration</a> to make the task concrete.</li>
+    <li>Show <a href="../agents/q_learning.py">Q-Learning</a>, <a href="../agents/dqn.py">DQN</a>, and <a href="../agents/ppo.py">PPO</a>; point to one update in each.</li>
+    <li>Show <a href="../results/study/figures/learning_curves.png">learning curves</a> and <a href="../results/study/figures/seed_stability.png">seed stability</a>.</li>
+    <li>Open <a href="../results/study/tables/main_summary.csv">the generated table</a> and one raw JSON/CSV run to prove the plot is evidence, not a hand-written claim.</li>
+    <li>Finish with <a href="../results/study/figures/ablations.png">the ablations</a>: removing the DQN target network or PPO clipping harms stability.</li>
+  </ol>
+
+  <div class="quiz" aria-label="Retrieval practice">
+    <h2 style="margin-top:0">Retrieval check</h2>
+    <p class="small">Answer before looking back. Each question has one correct choice.</p>
+    <div class="question">
+      <p>1. What happens after time-limit truncation?</p>
+      <div class="answers">
+        <button data-correct="true">Bootstrap from next value</button>
+        <button>Set future value zero</button>
+        <button>Skip the transition update</button>
+      </div>
+      <p class="feedback" aria-live="polite"></p>
+    </div>
+    <div class="question">
+      <p>2. What does DQN store?</p>
+      <div class="answers">
+        <button>Continuous state action probabilities</button>
+        <button data-correct="true">Sampled transition replay tuples</button>
+        <button>One value per state</button>
+      </div>
+      <p class="feedback" aria-live="polite"></p>
+    </div>
+    <div class="question">
+      <p>3. What does PPO clip?</p>
+      <div class="answers">
+        <button>Neural-network gradient magnitudes</button>
+        <button>Replay-buffer sampling probabilities</button>
+        <button data-correct="true">Policy probability ratios</button>
+      </div>
+      <p class="feedback" aria-live="polite"></p>
+    </div>
+  </div>
+
+  <h2>Next step</h2>
+  <p>Use the <a href="../reference/acrobot-rl-comparison.html">reference sheet</a> as your one-page refresher. For theory, read the original <a href="https://doi.org/10.1007/BF00992698">Q-learning paper</a>, <a href="https://doi.org/10.1038/nature14236">DQN paper</a>, and <a href="https://arxiv.org/abs/1707.06347">PPO paper</a>. Ask me a follow-up question—or explain one update aloud without opening the file.</p>
+
+  <p class="footer">Mission: explain and defend this repository in a faculty demonstration or viva.</p>
+</main>
+<script>
+  document.querySelectorAll('.question').forEach((question) => {
+    const feedback = question.querySelector('.feedback');
+    question.querySelectorAll('button').forEach((button) => {
+      button.addEventListener('click', () => {
+        const correct = button.dataset.correct === 'true';
+        feedback.textContent = correct ? 'Correct — now say why in your own words.' : 'Not quite — revisit the central update above.';
+        feedback.className = `feedback ${correct ? 'correct' : 'incorrect'}`;
+      });
+    });
+  });
+</script>
+</body>
+</html>

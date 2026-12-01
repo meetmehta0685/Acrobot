@@ -1,0 +1,55 @@
+% IEEE conference-format version of the Acrobot study.
+% Build from the repository root:
+%   uv run python paper/ieee/build_assets.py
+%   tectonic paper/ieee/acrobot_ieee.tex --outdir output/pdf
+\documentclass[conference]{IEEEtran}
+
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+\newcommand{\gen}[1]{\input{generated/#1}}
+\newcommand{\figwidth}{\columnwidth}
+\newcommand{\tablewidth}{\columnwidth}
+\newcommand{\thisdoc}{this paper}
+\newcommand{\Thisdoc}{This paper}
+
+\begin{document}
+
+\title{A Reproducible Comparison of Q-Learning,\\ DQN, and PPO on Acrobot-v1}
+
+\author{
+\IEEEauthorblockN{Meet Mehta}
+\IEEEauthorblockA{FEST\\
+Adani University\\
+ECSDT24403\\
+1AUA23BCS108}
+\and
+\IEEEauthorblockN{Denish Kumbharvadiya}
+\IEEEauthorblockA{FEST\\
+Adani University\\
+ECSDT24403\\
+1AUA23BCS032}
+}
+
+\maketitle
+
+\begin{abstract}
+\input{content/abstract}
+\end{abstract}
+
+\begin{IEEEkeywords}
+\input{content/keywords}
+\end{IEEEkeywords}
+
+\input{content/body}
+
+\input{content/references}
+
+\appendices
+\input{content/appendix}
+
+\end{document}

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Acrobot RL Comparison — Reference Sheet</title>
+  <link rel="stylesheet" href="../assets/lesson.css">
+</head>
+<body>
+<main>
+  <p class="eyebrow">Acrobot RL comparison · quick reference</p>
+  <h1>Three ways to learn the swing-up policy</h1>
+  <p class="lede">The repository compares three model-free controllers under the same environment-interaction budget. The central question is not “which name is best?” but “what representation is learned, what data is reused, and how is the update stabilized?”</p>
+
+  <div class="callout"><strong>One-sentence answer:</strong> Q-Learning stores values in a discretized table, DQN approximates those values with a neural network and replay, and PPO directly changes a stochastic policy while a critic estimates how good states are.</div>
+
+  <h2>Environment</h2>
+  <table>
+    <tr><th>Item</th><th>In this project</th></tr>
+    <tr><td>Observation</td><td>Six continuous numbers: <code>cos θ1</code>, <code>sin θ1</code>, <code>cos θ2</code>, <code>sin θ2</code>, and two angular velocities.</td></tr>
+    <tr><td>Action</td><td>Three discrete torques: action 0 = −1, 1 = 0, 2 = +1.</td></tr>
+    <tr><td>Reward</td><td>−1 on every nonterminal step; 0 on the successful terminal step. Less negative is better.</td></tr>
+    <tr><td>Episode end</td><td><code>terminated</code> means target height reached. <code>truncated</code> means the 500-step time limit; it is not an MDP terminal state.</td></tr>
+  </table>
+
+  <h2>Algorithm cards</h2>
+  <div class="grid">
+    <section class="card q">
+      <p class="tag">Value · tabular · off-policy</p>
+      <h3>Q-Learning</h3>
+      <p>Bins each of the six continuous coordinates, then stores one value per discretized state/action pair. It acts ε-greedily while learning.</p>
+      <pre>Q ← Q + α [r + γ(1−terminated) max Q(next, ·) − Q]</pre>
+      <p><strong>Strength:</strong> simple and interpretable. <strong>Cost:</strong> state aliasing and a large sparse table.</p>
+      <p class="path">Show: <a href="../utils/discretizer.py">utils/discretizer.py</a> → <a href="../agents/q_learning.py">agents/q_learning.py</a> → <a href="../training/train_q_learning.py">training/train_q_learning.py</a></p>
+    </section>
+    <section class="card dqn">
+      <p class="tag">Value · neural · off-policy</p>
+      <h3>DQN</h3>
+      <p>Feeds the continuous observation to an MLP that outputs three Q-values. A replay buffer breaks temporal correlation; a target network makes the bootstrap target move slowly.</p>
+      <pre>y = r + γ(1−terminated) max Q_target(next, ·)
+loss = Huber(Q_online(s,a), y)</pre>
+      <p><strong>Strength:</strong> generalizes across nearby continuous states. <strong>Cost:</strong> neural bootstrapping can be unstable.</p>
+      <p class="path">Show: <a href="../utils/replay_buffer.py">utils/replay_buffer.py</a> → <a href="../agents/dqn.py">agents/dqn.py</a> → <a href="../training/train_dqn.py">training/train_dqn.py</a></p>
+    </section>
+    <section class="card ppo">
+      <p class="tag">Policy · actor-critic · on-policy</p>
+      <h3>PPO</h3>
+      <p>Samples a rollout from the current stochastic actor, estimates advantages with GAE, and updates actor plus critic for several minibatch epochs.</p>
+      <pre>ratio = exp(new_log_prob − old_log_prob)
+lossπ = −mean(min(ratio·A,
+  clip(ratio, 1−ε, 1+ε)·A))</pre>
+      <p><strong>Strength:</strong> direct policy improvement with a conservative step. <strong>Cost:</strong> collected data is discarded after the rollout update.</p>
+      <p class="path">Show: <a href="../agents/ppo.py">agents/ppo.py</a> → <a href="../training/train_ppo.py">training/train_ppo.py</a></p>
+    </section>
+  </div>
+
+  <h2>Fair comparison pipeline</h2>
+  <ol>
+    <li><a href="../configs/study.yaml">configs/study.yaml</a> defines 100,000 interactions, five final seeds, ten fixed held-out evaluation episodes every 5,000 steps, tuning, sweeps, and ablations.</li>
+    <li><a href="../experiments/runner.py">experiments/runner.py</a> gives every algorithm the same step-counted interaction loop and greedy evaluation protocol.</li>
+    <li><a href="../experiments/results.py">experiments/results.py</a> stores raw JSON plus evaluation CSV records; configuration hashes make runs resumable.</li>
+    <li><a href="../analysis/stats.py">analysis/stats.py</a> computes IQM and seeded bootstrap intervals; <a href="../analysis/figures.py">analysis/figures.py</a> draws only from stored records.</li>
+  </ol>
+
+  <h2>What the stored study says</h2>
+  <table>
+    <tr><th>Method</th><th>Final return IQM</th><th>Success IQM</th><th>Interpretation</th></tr>
+    <tr><td>PPO</td><td>−81.7</td><td>100%</td><td>Reliable solver within this budget.</td></tr>
+    <tr><td>DQN</td><td>−434.7</td><td>24%</td><td>Some seeds learn; late regression makes the final policy unreliable.</td></tr>
+    <tr><td>Q-Learning</td><td>−480.5</td><td>17%</td><td>Fast baseline, but discretization plus budget was insufficient.</td></tr>
+  </table>
+  <p class="small">These are conditional project results, not a universal ranking. The raw evidence is in <a href="../results/study/main_summary.csv">results/study/main_summary.csv</a>; the presentation order is in <a href="../FACULTY_DEMO.md">FACULTY_DEMO.md</a>.</p>
+
+  <h2>Viva vocabulary</h2>
+  <p><strong>Off-policy:</strong> the Q-learning target uses the greedy next action even when behavior was exploratory. <strong>On-policy:</strong> PPO's ratio compares the updated policy with the policy that generated the rollout. <strong>Bootstrapping:</strong> using a learned next-state value in the target. <strong>State aliasing:</strong> different continuous states mapped to one Q-table cell. <strong>Sample efficiency:</strong> how much useful behavior is learned per environment interaction.</p>
+
+  <p class="footer"><a href="../lessons/0001-read-the-acrobot-code.html">Open the short lesson</a> · Primary sources: <a href="https://gymnasium.farama.org/main/environments/classic_control/acrobot/">Gymnasium</a>, <a href="https://doi.org/10.1007/BF00992698">Watkins &amp; Dayan</a>, <a href="https://doi.org/10.1038/nature14236">Mnih et al.</a>, <a href="https://arxiv.org/abs/1707.06347">Schulman et al. on PPO</a>.</p>
+</main>
+</body>
+</html>
